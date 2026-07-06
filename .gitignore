@@ -1,0 +1,41 @@
+# ===== SECRETS & ENVIRONMENT =====
+.env
+.env.*
+!.env.example
+
+# ===== PYTHON =====
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+dist/
+build/
+*.egg
+
+# ===== VIRTUAL ENVIRONMENTS =====
+.venv/
+venv/
+ENV/
+
+# ===== IDE =====
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# ===== OS =====
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ===== PROJECT SPECIFIC =====
+temp_audit_video.mp4
+_test_*.py
+_test_*.txt
+_deployments.json
+*.lock
+
+# ===== LOGS =====
+*.log
+full_run_output.txt
