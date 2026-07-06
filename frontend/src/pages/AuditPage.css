@@ -1,0 +1,100 @@
+.audit-page {
+    max-width: 960px;
+    margin: 0 auto;
+    padding: 48px 32px 80px;
+}
+
+/* ===== HEADER ===== */
+.audit-header {
+    text-align: center;
+    margin-bottom: 36px;
+}
+
+.audit-title {
+    font-size: 36px;
+    font-weight: 800;
+    margin-bottom: 10px;
+}
+
+.audit-subtitle {
+    font-size: 15px;
+    color: var(--text-secondary);
+}
+
+/* ===== FORM ===== */
+.audit-form {
+    padding: 24px;
+    margin-bottom: 28px;
+}
+
+.form-row {
+    display: flex;
+    gap: 12px;
+    align-items: stretch;
+}
+
+.input-wrapper {
+    flex: 1;
+    position: relative;
+}
+
+.input-icon {
+    position: absolute;
+    left: 16px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--text-muted);
+    pointer-events: none;
+}
+
+/* ===== ERROR ===== */
+.audit-error {
+    padding: 14px 20px;
+    background: var(--accent-red-dim);
+    border: 1px solid rgba(239, 68, 68, 0.3);
+    border-radius: var(--radius-md);
+    color: var(--accent-red);
+    font-size: 13px;
+    margin-bottom: 20px;
+}
+
+/* ===== WAITING INFO ===== */
+.waiting-info {
+    padding: 24px;
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    margin-top: 24px;
+}
+
+.waiting-info h4 {
+    font-size: 15px;
+    margin-bottom: 6px;
+    color: var(--accent-cyan);
+}
+
+.waiting-pulse {
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+    background: var(--accent-cyan-dim);
+    border: 2px solid var(--accent-cyan);
+    animation: pulse-glow 2s infinite;
+    flex-shrink: 0;
+}
+
+/* ===== RESPONSIVE ===== */
+@media (max-width: 640px) {
+    .form-row {
+        flex-direction: column;
+    }
+
+    .audit-title {
+        font-size: 28px;
+    }
+}
+
+/* Spinning animation for Loader icon */
+.spinning {
+    animation: spin-slow 1.5s linear infinite;
+}

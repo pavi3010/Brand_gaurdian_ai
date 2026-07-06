@@ -74,12 +74,17 @@ def audit_content_node(state: VideoAuditState) -> Dict[str, Any]:
     logger.info("--- [Node: Auditor] querying Knowledge Base & LLM ---")
     
     transcript = state.get("transcript", "")
+    ocr_text = state.get("ocr_text", [])
     
-    if not transcript:
-        logger.warning("No transcript available. Skipping Audit.")
+    has_transcript = bool(transcript and transcript.strip())
+    has_ocr = bool(ocr_text and len(ocr_text) > 0)
+    
+    if not has_transcript and not has_ocr:
+        logger.warning("No transcript AND no OCR text available. Skipping Audit.")
         return {
             "final_status": "FAIL",
-            "final_report": "Audit skipped because video processing failed (No Transcript)."
+            "final_report": "Audit skipped because the video contained no spoken words and no on-screen readable text.",
+            "compliance_results": []
         }
 
     # Initialize Clients

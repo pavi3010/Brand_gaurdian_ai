@@ -1,8 +1,10 @@
 import uuid       
-import logging     
+import logging
+import threading     
 from fastapi import FastAPI, HTTPException  
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel  
-from typing import List, Optional  
+from typing import List, Optional, Dict  
 
 
 # ========== STEP 1: LOAD ENVIRONMENT VARIABLES ==========
@@ -20,12 +22,24 @@ from backend.src.graph.workflow import app as compliance_graph
 logging.basicConfig(level=logging.INFO)  
 logger = logging.getLogger("api-server")  
 
+# ========== IN-MEMORY SESSION STORE ==========
+# Tracks audit progress for each session so the frontend can poll status
+audit_sessions: Dict[str, dict] = {}
+
 # ========== STEP 5: CREATE FASTAPI APPLICATION ==========
 app = FastAPI(
-    # Metadata for auto-generated API documentation 
     title="Brand Guardian AI API",
     description="API for auditing video content against brand compliance rules.",
     version="1.0.0"
+)
+
+# ========== CORS MIDDLEWARE (allows React frontend to call this API) ==========
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173", "http://localhost:3000"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 # ========== STEP 6: DEFINE DATA MODELS (PYDANTIC) ==========
@@ -76,83 +90,94 @@ class AuditResponse(BaseModel):
     final_report: str                         
     compliance_results: List[ComplianceIssue] 
 
-# ========== STEP 7: DEFINE MAIN ENDPOINT ==========
-@app.post("/audit", response_model=AuditResponse)
-# ↑ @app.post = Decorator that registers this function as a POST endpoint
-# ↑ "/audit" = URL path (http://localhost:8000/audit)
-# ↑ response_model = Tells FastAPI to validate response matches AuditResponse
-
-async def audit_video(request: AuditRequest):
-    """
-    Main API endpoint that triggers the compliance audit workflow.
+# ========== STEP 7: BACKGROUND WORKER FUNCTION ==========
+def _run_audit_pipeline(session_id: str, video_url: str, video_id: str):
+    """Runs the audit pipeline in a background thread, updating session status."""
+    session = audit_sessions[session_id]
     
-    HTTP Method: POST
-    URL: http://localhost:8000/audit
-    
-    Request Body:
-    {
-        "video_url": "https://youtu.be/abc123"
-    }
-    
-    Response: AuditResponse object (defined above)
-    
-    Process:
-    1. Generate unique session ID
-    2. Prepare input for LangGraph workflow
-    3. Invoke the graph (Indexer → Auditor)
-    4. Return formatted results
-    """
-    
-    # ========== GENERATE SESSION ID ==========
-    session_id = str(uuid.uuid4())  
-    video_id_short = f"vid_{session_id[:8]}"  
-    
-    # ========== LOG INCOMING REQUEST ==========
-    logger.info(f"Received Audit Request: {request.video_url} (Session: {session_id})")
-
-    # ========== PREPARE GRAPH INPUT ==========
-    initial_inputs = {
-        "video_url": request.video_url,  # From the API request
-        "video_id": video_id_short,      # Generated ID
-        "compliance_results": [],        # Will be populated by Auditor
-        "errors": []                     # Tracks any processing errors
-    }
-
     try:
-        # ========== INVOKE LANGGRAPH WORKFLOW ==========
-        # This is the SAME logic from main.py - just wrapped in an API
+        session["stage"] = "downloading"
+        session["stage_message"] = "Downloading video from YouTube..."
+        
+        initial_inputs = {
+            "video_url": video_url,
+            "video_id": video_id,
+            "compliance_results": [],
+            "errors": []
+        }
+        
+        # We update stage to "processing" just before invoke 
+        # (the actual stage transitions happen inside the graph nodes)
+        session["stage"] = "processing"
+        session["stage_message"] = "Uploading & processing with Azure Video Indexer..."
+        
         final_state = compliance_graph.invoke(initial_inputs)
         
-        # NOTE: In production, you'd use:
-        # await compliance_graph.ainvoke(initial_inputs)
-        # ↑ Async version - doesn't block the server while processing
+        # Pipeline completed successfully
+        session["stage"] = "complete"
+        session["stage_message"] = "Audit complete!"
+        session["status"] = final_state.get("final_status", "UNKNOWN")
+        session["final_report"] = final_state.get("final_report", "No report generated.")
+        session["compliance_results"] = final_state.get("compliance_results", [])
+        session["video_id"] = final_state.get("video_id", video_id)
         
-        return AuditResponse(
-            session_id=session_id,
-            video_id=final_state.get("video_id"),  
-            status=final_state.get("final_status", "UNKNOWN"),  
-            final_report=final_state.get("final_report", "No report generated."),
-            compliance_results=final_state.get("compliance_results", [])
-        )
     except Exception as e:
-        logger.error(f"Audit Failed: {str(e)}")  
-        
-        raise HTTPException(
-            status_code=500,
-            detail=f"Workflow Execution Failed: {str(e)}"
-        )
+        logger.error(f"Audit pipeline failed for session {session_id}: {e}")
+        session["stage"] = "error"
+        session["stage_message"] = f"Pipeline failed: {str(e)}"
+        session["status"] = "FAIL"
+        session["error"] = str(e)
 
-# ========== STEP 8: HEALTH CHECK ENDPOINT ==========
+
+# ========== STEP 8: DEFINE MAIN ENDPOINT (ASYNC) ==========
+@app.post("/audit")
+async def audit_video(request: AuditRequest):
+    """
+    Starts an audit in the background and returns immediately with a session_id.
+    The frontend polls GET /audit/status/{session_id} for updates.
+    """
+    session_id = str(uuid.uuid4())
+    video_id_short = f"vid_{session_id[:8]}"
+    
+    logger.info(f"Starting Audit: {request.video_url} (Session: {session_id})")
+
+    # Initialize session tracking
+    audit_sessions[session_id] = {
+        "session_id": session_id,
+        "video_id": video_id_short,
+        "video_url": request.video_url,
+        "stage": "queued",
+        "stage_message": "Audit queued...",
+        "status": "PENDING",
+        "final_report": None,
+        "compliance_results": [],
+        "error": None,
+    }
+
+    # Launch pipeline in background thread
+    thread = threading.Thread(
+        target=_run_audit_pipeline,
+        args=(session_id, request.video_url, video_id_short),
+        daemon=True
+    )
+    thread.start()
+
+    return {"session_id": session_id, "message": "Audit started"}
+
+
+# ========== STEP 9: STATUS POLLING ENDPOINT ==========
+@app.get("/audit/status/{session_id}")
+async def get_audit_status(session_id: str):
+    """Returns the current status/progress of an audit session."""
+    session = audit_sessions.get(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    return session
+
+
+# ========== STEP 10: HEALTH CHECK ENDPOINT ==========
 @app.get("/health")
 def health_check():
-    """
-    Simple endpoint to verify the API is running.
-    
-    Used by:
-    - Load balancers (to check if server is alive)
-    - Monitoring systems (uptime checks)
-    - Developers (quick test that server started)
-    """
     return {"status": "healthy", "service": "Brand Guardian AI"}
 
 
